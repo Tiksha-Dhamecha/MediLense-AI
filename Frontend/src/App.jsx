@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import LandingPage from './components/LandingPage';
@@ -6,24 +6,90 @@ import Dashboard from './components/Dashboard';
 import ReportUpload from './components/ReportUpload';
 import AIProcessingStage from './components/AIProcessingStage';
 import AnalysisResults from './components/AnalysisResults';
+import ExtractedTextView from './components/ExtractedTextView';
 import ReportComparison from './components/ReportComparison';
 import HealthTrends from './components/HealthTrends';
 import StateShowcase from './components/StateShowcase';
 import AuthModal from './components/AuthModal';
 import { SAMPLE_REPORTS } from './data/mockData';
+import { getStoredToken } from './services/api';
+import { getMe, logout as logoutService } from './services/authService';
+import {
+  analyzeReport,
+  listReports,
+  pollUntilComplete,
+  toDashboardReport,
+  uploadReport,
+} from './services/reportService';
 
 export default function App() {
   const [currentView, setView] = useState('landing');
   const [isDarkMode, setIsDarkMode] = useState(false);
-  const [user, setUser] = useState({ name: 'Alex Morgan', email: 'alex.morgan@example.com' });
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  
-  // Data state
-  const [reports, setReports] = useState(SAMPLE_REPORTS);
-  const [selectedReportId, setSelectedReportId] = useState('rep-2026-07');
-  const [uploadedFileName, setUploadedFileName] = useState('');
 
-  // Apply dark mode class to html document
+  const [sampleReports, setSampleReports] = useState(SAMPLE_REPORTS);
+  const [apiReports, setApiReports] = useState([]);
+  const [reportsLoading, setReportsLoading] = useState(false);
+  const [reportsError, setReportsError] = useState('');
+
+  const [selectedReportId, setSelectedReportId] = useState('rep-2026-07');
+  const [selectedIsApi, setSelectedIsApi] = useState(false);
+  const [uploadedFileName, setUploadedFileName] = useState('');
+  const [processingReportId, setProcessingReportId] = useState(null);
+  const [liveStatus, setLiveStatus] = useState(null);
+  const [processingError, setProcessingError] = useState('');
+  const [uploadBusy, setUploadBusy] = useState(false);
+
+  const refreshReports = useCallback(async () => {
+    if (!getStoredToken()) {
+      setApiReports([]);
+      return;
+    }
+    setReportsLoading(true);
+    setReportsError('');
+    try {
+      const items = await listReports({ limit: 50 });
+      setApiReports(items.map(toDashboardReport));
+    } catch (err) {
+      setReportsError(err.message || 'Failed to load reports');
+    } finally {
+      setReportsLoading(false);
+    }
+  }, []);
+
+  // Restore session — stale token on /auth/me clears auth via apiRequest protected 401 handling
+  useEffect(() => {
+    let cancelled = false;
+    async function bootstrap() {
+      const token = getStoredToken();
+      if (!token) {
+        if (!cancelled) {
+          setUser(null);
+          setAuthReady(true);
+        }
+        return;
+      }
+      try {
+        const me = await getMe();
+        if (!cancelled) {
+          setUser(me);
+          await refreshReports();
+        }
+      } catch (err) {
+        logoutService();
+        if (!cancelled) setUser(null);
+      } finally {
+        if (!cancelled) setAuthReady(true);
+      }
+    }
+    bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshReports]);
+
   useEffect(() => {
     if (isDarkMode) {
       document.documentElement.classList.add('dark');
@@ -32,65 +98,168 @@ export default function App() {
     }
   }, [isDarkMode]);
 
-  // Handler for starting AI processing stage
-  const handleStartProcessing = (fileName) => {
-    setUploadedFileName(fileName);
-    setView('processing');
+  const requireAuth = () => {
+    if (!user) {
+      setAuthModalOpen(true);
+      return false;
+    }
+    return true;
   };
 
-  // Handler for completing AI processing
-  const handleProcessingComplete = () => {
+  const handleLoginSuccess = async (userData) => {
+    setUser(userData);
+    await refreshReports();
+    setView('dashboard');
+  };
+
+  const handleLogout = () => {
+    logoutService();
+    setUser(null);
+    setApiReports([]);
+    setSelectedIsApi(false);
     setSelectedReportId('rep-2026-07');
+    setView('landing');
+  };
+
+  const handleStartProcessing = async (file) => {
+    if (!requireAuth()) return;
+    setUploadBusy(true);
+    setProcessingError('');
+    setLiveStatus(null);
+    setUploadedFileName(file.name);
+    setView('processing');
+
+    try {
+      const uploaded = await uploadReport(file);
+      setProcessingReportId(uploaded.id);
+      await analyzeReport(uploaded.id);
+      const finalStatus = await pollUntilComplete(uploaded.id, {
+        intervalMs: 1000,
+        timeoutMs: 180000,
+        onProgress: (status) => setLiveStatus(status),
+      });
+      setLiveStatus(finalStatus);
+      await refreshReports();
+    } catch (err) {
+      setProcessingError(err.message || 'Upload or analysis failed');
+    } finally {
+      setUploadBusy(false);
+    }
+  };
+
+  const handleProcessingComplete = () => {
+    if (processingReportId && liveStatus) {
+      if (['completed', 'needs_review', 'failed'].includes(liveStatus.status)) {
+        setSelectedReportId(processingReportId);
+        setSelectedIsApi(true);
+        setView('extracted');
+        return;
+      }
+    }
+    // Demo / sample path
+    setSelectedReportId('rep-2026-07');
+    setSelectedIsApi(false);
     setView('analysis');
   };
 
-  // Handler for selecting a sample report directly
   const handleSelectSampleReport = (reportId) => {
     setSelectedReportId(reportId);
+    setSelectedIsApi(false);
     setView('analysis');
   };
 
-  // Handler for updating a biomarker value (triggere user correction tag)
-  const handleUpdateBiomarker = (reportId, biomarkerId, newValue) => {
-    setReports(prevReports => {
-      return prevReports.map(rep => {
-        if (rep.id !== reportId) return rep;
-        const updatedBiomarkers = rep.biomarkers.map(bm => {
-          if (bm.id !== biomarkerId) return bm;
-          return {
-            ...bm,
-            value: newValue,
-            source: 'USER_CORRECTED'
-          };
-        });
-        return {
-          ...rep,
-          biomarkers: updatedBiomarkers
-        };
-      });
-    });
+  const handleSelectApiReport = (reportId) => {
+    setSelectedReportId(reportId);
+    setSelectedIsApi(true);
+    const report = apiReports.find((r) => r.id === reportId);
+    if (report && ['completed', 'needs_review', 'failed'].includes(report.apiStatus)) {
+      setView('extracted');
+    } else if (report && report.apiStatus === 'uploaded') {
+      // Kick off analysis
+      setUploadedFileName(report.originalFilename || report.title);
+      setProcessingReportId(reportId);
+      setLiveStatus(null);
+      setProcessingError('');
+      setView('processing');
+      (async () => {
+        try {
+          await analyzeReport(reportId);
+          const finalStatus = await pollUntilComplete(reportId, {
+            onProgress: (s) => setLiveStatus(s),
+          });
+          setLiveStatus(finalStatus);
+          await refreshReports();
+        } catch (err) {
+          setProcessingError(err.message || 'Analysis failed');
+        }
+      })();
+    } else if (report && report.apiStatus === 'processing') {
+      setUploadedFileName(report.originalFilename || report.title);
+      setProcessingReportId(reportId);
+      setView('processing');
+      pollUntilComplete(reportId, { onProgress: (s) => setLiveStatus(s) })
+        .then(async (finalStatus) => {
+          setLiveStatus(finalStatus);
+          await refreshReports();
+        })
+        .catch((err) => setProcessingError(err.message));
+    } else {
+      setView('extracted');
+    }
   };
 
-  const selectedReport = reports.find(r => r.id === selectedReportId) || reports[0];
+  const handleUpdateBiomarker = (reportId, biomarkerId, newValue) => {
+    setSampleReports((prevReports) =>
+      prevReports.map((rep) => {
+        if (rep.id !== reportId) return rep;
+        return {
+          ...rep,
+          biomarkers: rep.biomarkers.map((bm) =>
+            bm.id !== biomarkerId
+              ? bm
+              : { ...bm, value: newValue, source: 'USER_CORRECTED' }
+          ),
+        };
+      })
+    );
+  };
+
+  const selectedSample =
+    sampleReports.find((r) => r.id === selectedReportId) || sampleReports[0];
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900 text-slate-500 text-sm">
+        Loading MediLens AI…
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100 transition-colors duration-200">
-      
-      {/* Navbar Header */}
       <Header
         currentView={currentView}
-        setView={setView}
+        setView={(view) => {
+          if (['dashboard', 'upload'].includes(view) && !user) {
+            setAuthModalOpen(true);
+            return;
+          }
+          setView(view);
+        }}
         isDarkMode={isDarkMode}
         setIsDarkMode={setIsDarkMode}
         user={user}
         onOpenAuth={() => setAuthModalOpen(true)}
+        onLogout={handleLogout}
       />
 
-      {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 lg:px-8 pt-8">
         {currentView === 'landing' && (
           <LandingPage
-            setView={setView}
+            setView={(v) => {
+              if (v === 'upload' && !requireAuth()) return;
+              setView(v);
+            }}
             onSelectSampleReport={handleSelectSampleReport}
           />
         )}
@@ -98,20 +267,24 @@ export default function App() {
         {currentView === 'dashboard' && (
           <Dashboard
             setView={setView}
-            onSelectReport={(id) => {
-              setSelectedReportId(id);
-              setView('analysis');
-            }}
+            user={user}
+            apiReports={apiReports}
+            sampleReports={sampleReports}
+            loading={reportsLoading}
+            error={reportsError}
+            onRefresh={refreshReports}
+            onSelectReport={handleSelectApiReport}
+            onSelectSample={handleSelectSampleReport}
           />
         )}
 
         {currentView === 'upload' && (
           <ReportUpload
             onStartProcessing={handleStartProcessing}
-            onSelectSample={(id) => {
-              setSelectedReportId(id);
-              setView('analysis');
-            }}
+            onSelectSample={handleSelectSampleReport}
+            busy={uploadBusy}
+            requireAuth={!user}
+            onRequireAuth={() => setAuthModalOpen(true)}
           />
         )}
 
@@ -119,40 +292,36 @@ export default function App() {
           <AIProcessingStage
             fileName={uploadedFileName}
             onComplete={handleProcessingComplete}
+            onError={(msg) => setProcessingError(msg)}
+            liveStatus={processingReportId ? liveStatus : null}
+            errorMessage={processingError}
           />
         )}
 
-        {currentView === 'analysis' && (
+        {currentView === 'analysis' && !selectedIsApi && (
           <AnalysisResults
-            report={selectedReport}
+            report={selectedSample}
             setView={setView}
             onUpdateBiomarker={handleUpdateBiomarker}
           />
         )}
 
-        {currentView === 'comparison' && (
-          <ReportComparison />
+        {currentView === 'extracted' && selectedIsApi && (
+          <ExtractedTextView reportId={selectedReportId} setView={setView} />
         )}
 
-        {currentView === 'trends' && (
-          <HealthTrends />
-        )}
-
-        {currentView === 'states' && (
-          <StateShowcase />
-        )}
+        {currentView === 'comparison' && <ReportComparison />}
+        {currentView === 'trends' && <HealthTrends />}
+        {currentView === 'states' && <StateShowcase />}
       </main>
 
-      {/* Persistent Medical Footer */}
       <Footer setView={setView} />
 
-      {/* Auth Modal */}
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
-        onLoginSuccess={(userData) => setUser(userData)}
+        onLoginSuccess={handleLoginSuccess}
       />
-
     </div>
   );
 }

@@ -1,30 +1,108 @@
-# Node modules & dependencies
+# =========================
+# MediLens AI — project .gitignore
+# =========================
+
+# ----- Environment & secrets -----
+.env
+.env.*
+!.env.example
+!.env*.example
+*.pem
+*.key
+credentials.json
+secrets/
+
+# ----- Python / Backend -----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+.eggs/
+dist/
+build/
+pip-wheel-metadata/
+.venv/
+.venv312/
+venv/
+ENV/
+env/
+*.db
+*.sqlite
+*.sqlite3
+medilens.db
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.cache/
+*.cover
+.hypothesis/
+
+# Local uploads / OCR storage (PHI — never commit)
+Backend/storage/
+**/storage/uploads/
+
+# Alembic / local runtime
+Backend/*.log
+
+# PaddleOCR / model caches (if downloaded into project)
+**/paddleocr_models/
+**/.paddleocr/
+**/inference_model/
+
+# ----- Node / Frontend -----
 node_modules/
 **/node_modules/
-
-# Build outputs & distribution
+.pnp
+.pnp.js
 dist/
 **/dist/
+dist-ssr/
 build/
 **/build/
+.vite/
+.turbo/
+*.tsbuildinfo
 
-# Environment files
-.env
-.env*.local
-
-# Logs
+# ----- Logs -----
+logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
 
-# System & IDE files
+# ----- OS -----
 .DS_Store
+.DS_Store?
 Thumbs.db
+Desktop.ini
+ehthumbs.db
+$RECYCLE.BIN/
+
+# ----- IDE / editors -----
 .idea/
-.vscode/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
+*.swp
+*~
+
+# ----- Misc -----
+*.tmp
+*.temp
+*.bak
+*.orig
+.cursor/

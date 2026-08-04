@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.venv/
+.venv312/
+venv/
+ENV/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Local DB
+medilens.db
+*.db
+*.sqlite3
+
+# Pytest / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# IDE
+.idea/
+.vscode/
+
+# Uploaded medical reports (local development — may contain PHI)
+storage/
+**/storage/
+
+# Logs
+*.log
+
+# OCR model caches
+.paddleocr/
+paddleocr_models/

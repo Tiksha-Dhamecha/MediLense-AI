@@ -1,8 +1,8 @@
 import React from 'react';
-import { Activity, ShieldCheck, Sun, Moon, LogIn, User, FileText, BarChart2, GitCompare, LayoutDashboard, Sparkles } from 'lucide-react';
+import { Activity, ShieldCheck, Sun, Moon, LogIn, User, FileText, BarChart2, GitCompare, LayoutDashboard, Sparkles, LogOut } from 'lucide-react';
 import { SAFETY_DISCLAIMER } from '../data/mockData';
 
-export default function Header({ currentView, setView, isDarkMode, setIsDarkMode, user, onOpenAuth }) {
+export default function Header({ currentView, setView, isDarkMode, setIsDarkMode, user, onOpenAuth, onLogout }) {
   const navItems = [
     { id: 'landing', label: 'Home', icon: Activity },
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -78,9 +78,20 @@ export default function Header({ currentView, setView, isDarkMode, setIsDarkMode
 
             {/* Auth Button */}
             {user ? (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/50">
-                <User className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                <span className="text-xs font-semibold text-teal-900 dark:text-teal-200">{user.name}</span>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/50">
+                  <User className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                  <span className="text-xs font-semibold text-teal-900 dark:text-teal-200">{user.name}</span>
+                </div>
+                {onLogout && (
+                  <button
+                    onClick={onLogout}
+                    title="Sign out"
+                    className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             ) : (
               <button

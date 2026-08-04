@@ -1,18 +1,25 @@
 import React, { useState } from 'react';
-import { UploadCloud, FileText, CheckCircle2, ShieldCheck, ArrowRight, Sparkles, AlertCircle, File, Play } from 'lucide-react';
+import { UploadCloud, ShieldCheck, ArrowRight, Sparkles, AlertCircle, File, Play, Loader2 } from 'lucide-react';
 import { SAFETY_DISCLAIMER } from '../data/mockData';
 
-export default function ReportUpload({ onStartProcessing, onSelectSample }) {
+export default function ReportUpload({
+  onStartProcessing,
+  onSelectSample,
+  busy = false,
+  requireAuth = false,
+  onRequireAuth,
+}) {
   const [dragActive, setDragActive] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
+  const [successHint, setSuccessHint] = useState('');
 
   const handleDrag = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === "dragenter" || e.type === "dragover") {
+    if (e.type === 'dragenter' || e.type === 'dragover') {
       setDragActive(true);
-    } else if (e.type === "dragleave") {
+    } else if (e.type === 'dragleave') {
       setDragActive(false);
     }
   };
@@ -34,9 +41,24 @@ export default function ReportUpload({ onStartProcessing, onSelectSample }) {
   };
 
   const validateAndSetFile = (file) => {
-    const validTypes = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg'];
-    if (!validTypes.includes(file.type)) {
-      setErrorMessage('Please upload a PDF or image file (PNG, JPG).');
+    setSuccessHint('');
+    const validTypes = [
+      'application/pdf',
+      'image/png',
+      'image/jpeg',
+      'image/jpg',
+      'text/plain',
+    ];
+    const name = file.name.toLowerCase();
+    const extOk =
+      name.endsWith('.pdf') ||
+      name.endsWith('.png') ||
+      name.endsWith('.jpg') ||
+      name.endsWith('.jpeg') ||
+      name.endsWith('.txt');
+
+    if (!validTypes.includes(file.type) && !extOk) {
+      setErrorMessage('Please upload a PDF, image (PNG, JPG), or TXT file.');
       setSelectedFile(null);
       return;
     }
@@ -45,19 +67,32 @@ export default function ReportUpload({ onStartProcessing, onSelectSample }) {
       setSelectedFile(null);
       return;
     }
+    if (file.size === 0) {
+      setErrorMessage('File appears empty or corrupted.');
+      setSelectedFile(null);
+      return;
+    }
     setErrorMessage('');
     setSelectedFile(file);
+    setSuccessHint('File ready for secure upload and OCR extraction.');
   };
 
-  const handleProcessSubmit = () => {
-    if (!selectedFile) return;
-    onStartProcessing(selectedFile.name);
+  const handleProcessSubmit = async () => {
+    if (!selectedFile || busy) return;
+    if (requireAuth) {
+      onRequireAuth?.();
+      return;
+    }
+    setErrorMessage('');
+    try {
+      await onStartProcessing(selectedFile);
+    } catch (err) {
+      setErrorMessage(err.message || 'Upload failed. Please try again.');
+    }
   };
 
   return (
     <div className="max-w-4xl mx-auto space-y-8 pb-12">
-      
-      {/* Header */}
       <div className="text-center space-y-2">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 text-xs font-semibold">
           <UploadCloud className="w-3.5 h-3.5" />
@@ -67,14 +102,11 @@ export default function ReportUpload({ onStartProcessing, onSelectSample }) {
           Upload Your Medical Laboratory Sheet
         </h1>
         <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-xl mx-auto">
-          MediLens AI extracts test names, printed reference ranges, and numerical values with strict privacy safeguards.
+          MediLens AI extracts text from PDF, PNG, JPG, and TXT reports with ownership-scoped storage.
         </p>
       </div>
 
-      {/* Main Drag and Drop Upload Card */}
       <div className="bg-white dark:bg-slate-800 rounded-3xl p-8 border border-slate-200 dark:border-slate-700 shadow-sm space-y-6">
-        
-        {/* Dropzone Container */}
         <div
           onDragEnter={handleDrag}
           onDragLeave={handleDrag}
@@ -90,8 +122,9 @@ export default function ReportUpload({ onStartProcessing, onSelectSample }) {
         >
           <input
             type="file"
-            accept=".pdf,.png,.jpg,.jpeg"
+            accept=".pdf,.png,.jpg,.jpeg,.txt"
             onChange={handleChange}
+            disabled={busy}
             className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
           />
 
@@ -105,22 +138,22 @@ export default function ReportUpload({ onStartProcessing, onSelectSample }) {
                 Selected: {selectedFile.name}
               </p>
               <p className="text-xs text-slate-500">
-                {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB • Ready for AI extraction
+                {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB • Ready for OCR extraction
               </p>
             </div>
           ) : (
             <div className="space-y-1">
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Drag and drop your PDF or image here, or <span className="text-teal-600 dark:text-teal-400 underline font-bold">browse files</span>
+                Drag and drop your file here, or{' '}
+                <span className="text-teal-600 dark:text-teal-400 underline font-bold">browse files</span>
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Supports PDF, PNG, JPG (Max file size: 10MB)
+                Supports PDF, PNG, JPG, TXT (Max file size: 10MB)
               </p>
             </div>
           )}
         </div>
 
-        {/* Error message */}
         {errorMessage && (
           <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs flex items-center gap-2">
             <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
@@ -128,36 +161,51 @@ export default function ReportUpload({ onStartProcessing, onSelectSample }) {
           </div>
         )}
 
-        {/* Action Button */}
+        {successHint && !errorMessage && (
+          <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{successHint}</span>
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>HIPAA-aligned data privacy. Document automatically deleted after session.</span>
+            <span>Files are stored privately and accessible only to your account.</span>
           </div>
 
           <button
-            disabled={!selectedFile}
+            disabled={!selectedFile || busy}
             onClick={handleProcessSubmit}
             className={`w-full sm:w-auto px-6 py-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all ${
-              selectedFile
+              selectedFile && !busy
                 ? 'bg-teal-600 hover:bg-teal-700 text-white shadow-teal-600/30'
                 : 'bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed'
             }`}
           >
-            <Sparkles className="w-4 h-4" />
-            <span>Start AI Extraction & Clarification</span>
-            <ArrowRight className="w-4 h-4" />
+            {busy ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Uploading & Analyzing…</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                <span>Start OCR Extraction</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
+            )}
           </button>
         </div>
 
+        <p className="text-[11px] text-slate-400 italic">{SAFETY_DISCLAIMER}</p>
       </div>
 
-      {/* Or Select Sample Report Instant Demo */}
       <div className="bg-slate-100 dark:bg-slate-900/60 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Play className="w-4 h-4 text-teal-600" />
-            <span>Don't have a report handy? Try an instant demo report:</span>
+            <span>Don&apos;t have a report handy? Try an instant demo report:</span>
           </h3>
         </div>
 
@@ -189,7 +237,6 @@ export default function ReportUpload({ onStartProcessing, onSelectSample }) {
           </div>
         </div>
       </div>
-
     </div>
   );
 }
