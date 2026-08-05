@@ -113,13 +113,50 @@ Supported uploads: `.pdf`, `.png`, `.jpg`, `.jpeg`, `.txt` (max 10 MB by default
 
 ---
 
-## Optional: run backend tests
+## NLP interpretation (after OCR)
+
+After OCR succeeds, the backend automatically runs an NLP pipeline that produces:
+
+- cleaned text
+- report-type classification
+- structured test values vs printed reference ranges
+- simple / technical / abnormal summaries
+- questions for a healthcare professional
+
+### API
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/reports/{id}/interpret` | Start / retry NLP |
+| GET | `/reports/{id}/interpretation` | Structured result JSON |
+| GET | `/reports/{id}/analysis-status` | NLP progress |
+| POST | `/reports/{id}/corrections` | User corrections |
+
+### Optional deep-learning extras
+
+The core pipeline is **rule-based and deterministic for lab values**. Optional packages:
 
 ```powershell
 cd Backend
 .\.venv312\Scripts\activate
-python -m pytest tests/ -v
+pip install torch transformers spacy
+python -m spacy download en_core_web_sm
 ```
+
+Models (downloaded on first use if installed):
+
+- `google/flan-t5-small` — controlled summarization
+- `dslim/bert-base-NER` — optional NER enrichment
+- LayoutLMv3 — only when OCR word boxes are supplied
+
+### Migration (Postgres)
+
+```powershell
+cd Backend
+alembic upgrade head
+```
+
+For local SQLite, columns are added automatically on startup.
 
 ---
 

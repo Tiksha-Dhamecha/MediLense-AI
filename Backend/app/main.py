@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import get_settings
 from app.database import Base, engine
 from app.routers import auth, reports
+from app.schema_patch import ensure_report_columns
 from app.services.ocr_service import ensure_paddle_initialized, get_ocr_health
 from app.utils.exceptions import AppError
 
@@ -27,6 +28,7 @@ async def lifespan(_: FastAPI):
     settings.upload_path
     # Create tables if migrations have not been run yet (dev convenience)
     Base.metadata.create_all(bind=engine)
+    ensure_report_columns(engine)
     # Warm OCR engine once at startup (non-fatal if unavailable)
     ensure_paddle_initialized(settings)
     yield

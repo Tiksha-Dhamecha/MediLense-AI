@@ -13,6 +13,8 @@ unless a real secondary engine successfully extracted text.
 from __future__ import annotations
 
 import logging
+import os
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +23,14 @@ from typing import Any
 from app.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+# Mitigate common Windows PaddlePaddle "could not execute a primitive" failures
+os.environ.setdefault("FLAGS_use_mkldnn", "0")
+os.environ.setdefault("FLAGS_onednn", "0")
+os.environ.setdefault("FLAGS_use_onednn", "0")
+os.environ.setdefault("FLAGS_conv_workspace_size_limit", "256")
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 # Shared across ReportService instances / background jobs
 _paddle_instance: Any = None
@@ -87,19 +97,39 @@ def ensure_paddle_initialized(settings: Settings | None = None) -> Any:
     _paddle_init_attempted = True
     started = time.perf_counter()
     try:
+        # Ensure flags are set before importing paddle
+        os.environ.setdefault("FLAGS_use_mkldnn", "0")
+        os.environ.setdefault("FLAGS_onednn", "0")
+        os.environ.setdefault("FLAGS_use_onednn", "0")
+
+        import paddle
+
+        try:
+            paddle.set_flags({"FLAGS_use_mkldnn": False})
+        except Exception:  # noqa: BLE001
+            pass
+
         from paddleocr import PaddleOCR
 
         # Compatible kwargs across PaddleOCR 2.x variants
         kwargs: dict[str, Any] = {
             "lang": settings.ocr_lang or "en",
         }
-        try:
-            _paddle_instance = PaddleOCR(use_angle_cls=True, show_log=False, **kwargs)
-        except TypeError:
+        # Prefer CPU-stable options when supported
+        for extra in (
+            {"use_angle_cls": True, "show_log": False, "enable_mkldnn": False, "use_gpu": False},
+            {"use_angle_cls": True, "show_log": False, "use_gpu": False},
+            {"use_angle_cls": True, "show_log": False},
+            {"use_angle_cls": True},
+            {},
+        ):
             try:
-                _paddle_instance = PaddleOCR(use_angle_cls=True, **kwargs)
+                _paddle_instance = PaddleOCR(**{**kwargs, **extra})
+                break
             except TypeError:
-                _paddle_instance = PaddleOCR(**kwargs)
+                continue
+        if _paddle_instance is None:
+            _paddle_instance = PaddleOCR(**kwargs)
 
         elapsed_ms = (time.perf_counter() - started) * 1000
         logger.info(
@@ -264,14 +294,21 @@ class OCRService:
             with Image.open(path) as pil_img:
                 pil_img = ImageOps.exif_transpose(pil_img)
                 pil_img = pil_img.convert("RGB")
-                rgb = np.array(pil_img)
+                rgb = np.ascontiguousarray(np.array(pil_img), dtype=np.uint8)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Failed to open image %s", path)
             raise OCREngineError(f"Unable to open image file: {exc}") from exc
 
         bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         prepared = self._prepare_image_for_ocr(bgr)
-        lines, engine = self._ocr_bgr_image(prepared, page_number=1)
+
+        # Prefer file-path OCR on Windows (more stable than ndarray primitives)
+        lines, engine = self._ocr_with_retries(
+            prepared_bgr=prepared,
+            raw_bgr=bgr,
+            image_path=path,
+            page_number=1,
+        )
         text = "\n".join(ln.text for ln in lines).strip()
         avg_conf = sum(ln.confidence for ln in lines) / len(lines) if lines else 0.0
 
@@ -294,27 +331,91 @@ class OCRService:
         )
 
     def _prepare_image_for_ocr(self, bgr_image):
-        """Upscale small images and gently enhance contrast — keep color for PaddleOCR."""
+        """Upscale small images; keep uint8 BGR contiguous for Paddle stability."""
         import cv2
         import numpy as np
 
-        img = bgr_image
+        img = np.ascontiguousarray(bgr_image, dtype=np.uint8)
         h, w = img.shape[:2]
         min_side = min(h, w)
-        if min_side < 800:
-            scale = 800 / min_side
+        max_side = max(h, w)
+
+        if min_side < 720:
+            scale = 720 / min_side
             img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
             logger.info("Upscaled image from %sx%s to %sx%s", w, h, img.shape[1], img.shape[0])
 
-        # Mild contrast enhancement without destroying color cues
-        lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
-        l_chan, a_chan, b_chan = cv2.split(lab)
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-        l_chan = clahe.apply(l_chan)
-        enhanced = cv2.merge([l_chan, a_chan, b_chan])
-        return cv2.cvtColor(enhanced, cv2.COLOR_LAB2BGR)
+        # Cap very large images to reduce OneDNN / memory primitive failures
+        h, w = img.shape[:2]
+        max_side = max(h, w)
+        if max_side > 2000:
+            scale = 2000 / max_side
+            img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            logger.info("Downscaled large image to %sx%s", img.shape[1], img.shape[0])
 
-    def _ocr_bgr_image(self, image, *, page_number: int = 1) -> tuple[list[OCRLine], str]:
+        return np.ascontiguousarray(img, dtype=np.uint8)
+
+    def _ocr_with_retries(
+        self,
+        *,
+        prepared_bgr,
+        raw_bgr=None,
+        image_path: Path | None = None,
+        page_number: int = 1,
+    ) -> tuple[list[OCRLine], str]:
+        """Try several OCR input strategies to avoid Paddle primitive crashes."""
+        import cv2
+        import numpy as np
+
+        attempts: list[tuple[str, Any]] = []
+
+        if image_path is not None and image_path.exists():
+            attempts.append(("path", str(image_path)))
+
+        # Write a normalized temp PNG — often more reliable than in-memory tensors
+        for label, arr in (("prepared", prepared_bgr), ("raw", raw_bgr)):
+            if arr is None:
+                continue
+            try:
+                tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+                tmp_path = Path(tmp.name)
+                tmp.close()
+                cv2.imwrite(str(tmp_path), np.ascontiguousarray(arr, dtype=np.uint8))
+                attempts.append((f"temp_{label}", str(tmp_path)))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Could not write temp OCR image (%s): %s", label, exc)
+
+        if prepared_bgr is not None:
+            attempts.append(("ndarray_bgr", np.ascontiguousarray(prepared_bgr, dtype=np.uint8)))
+        if raw_bgr is not None:
+            attempts.append(("ndarray_raw_bgr", np.ascontiguousarray(raw_bgr, dtype=np.uint8)))
+
+        last_error: Exception | None = None
+        temp_files: list[Path] = []
+        try:
+            for label, payload in attempts:
+                if isinstance(payload, str) and payload.endswith(".png") and "temp_" in label:
+                    temp_files.append(Path(payload))
+                try:
+                    lines = self._run_paddle_once(payload, page_number=page_number)
+                    logger.info("OCR succeeded via strategy=%s lines=%s", label, len(lines))
+                    return lines, "paddleocr"
+                except Exception as exc:  # noqa: BLE001
+                    last_error = exc
+                    logger.warning("OCR strategy=%s failed: %s", label, exc)
+                    continue
+        finally:
+            for p in temp_files:
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        raise OCREngineError(
+            f"PaddleOCR failed while reading the document: {last_error}"
+        ) from last_error
+
+    def _run_paddle_once(self, image_or_path, *, page_number: int = 1) -> list[OCRLine]:
         paddle = ensure_paddle_initialized(self.settings)
         if paddle is None:
             raise OCREngineError(
@@ -322,30 +423,27 @@ class OCRService:
                 "(Python 3.10–3.12 recommended), then restart the backend."
             )
 
+        raw = None
+        # Prefer classic ocr() — predict() is less stable across versions on Windows
         try:
-            # Prefer predict() on newer paddleocr; fall back to ocr()
-            raw = None
+            raw = paddle.ocr(image_or_path, cls=True)
+        except TypeError:
+            raw = paddle.ocr(image_or_path)
+        except Exception:
             if hasattr(paddle, "predict"):
-                try:
-                    raw = paddle.predict(image)
-                except Exception:  # noqa: BLE001
-                    raw = None
-            if raw is None:
-                try:
-                    raw = paddle.ocr(image, cls=True)
-                except TypeError:
-                    raw = paddle.ocr(image)
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("PaddleOCR inference failed on page=%s", page_number)
-            raise OCREngineError(f"PaddleOCR failed while reading the document: {exc}") from exc
+                raw = paddle.predict(image_or_path)
+            else:
+                raise
 
-        lines = self._parse_paddle_result(raw, page_number=page_number)
-        logger.info(
-            "OCR page=%s recognized_lines=%s",
-            page_number,
-            len(lines),
+        return self._parse_paddle_result(raw, page_number=page_number)
+
+    def _ocr_bgr_image(self, image, *, page_number: int = 1) -> tuple[list[OCRLine], str]:
+        return self._ocr_with_retries(
+            prepared_bgr=image,
+            raw_bgr=image,
+            image_path=None,
+            page_number=page_number,
         )
-        return lines, "paddleocr"
 
     def _parse_paddle_result(self, result: Any, *, page_number: int) -> list[OCRLine]:
         """Parse both classic nested-list and newer PaddleOCR result shapes."""

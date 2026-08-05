@@ -105,6 +105,52 @@ export async function getExtractedText(reportId) {
   return apiRequest(`/reports/${reportId}/extracted-text`);
 }
 
+/** @param {string} reportId */
+export async function interpretReport(reportId) {
+  return apiRequest(`/reports/${reportId}/interpret`, { method: 'POST' });
+}
+
+/** @param {string} reportId */
+export async function getInterpretation(reportId) {
+  return apiRequest(`/reports/${reportId}/interpretation`);
+}
+
+/** @param {string} reportId */
+export async function getAnalysisStatus(reportId) {
+  return apiRequest(`/reports/${reportId}/analysis-status`);
+}
+
+/**
+ * @param {string} reportId
+ * @param {{ corrections: Array<{test_name: string, value?: number, unit?: string, reference_low?: number, reference_high?: number, status?: string, source_text?: string}>, note?: string }} payload
+ */
+export async function applyCorrections(reportId, payload) {
+  return apiRequest(`/reports/${reportId}/corrections`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+/**
+ * Poll NLP interpretation until terminal status.
+ * @param {string} reportId
+ * @param {{ intervalMs?: number, timeoutMs?: number, onProgress?: (s: any) => void }} [options]
+ */
+export async function pollInterpretation(reportId, options = {}) {
+  const intervalMs = options.intervalMs ?? 1000;
+  const timeoutMs = options.timeoutMs ?? 180000;
+  const started = Date.now();
+  const terminal = new Set(['COMPLETED', 'NEEDS_REVIEW', 'FAILED']);
+
+  while (Date.now() - started < timeoutMs) {
+    const status = await getAnalysisStatus(reportId);
+    if (options.onProgress) options.onProgress(status);
+    if (terminal.has(status.interpretation_status)) return status;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error('NLP interpretation timed out. Please try again.');
+}
+
 /**
  * Poll until terminal status or timeout.
  * @param {string} reportId

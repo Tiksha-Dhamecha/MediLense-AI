@@ -7,14 +7,21 @@ from app.database import get_db
 from app.dependencies import get_current_user
 from app.models.user import User
 from app.schemas.report import (
+    AnalysisStatusResponse,
+    CorrectionsRequest,
     ExtractedTextResponse,
+    InterpretationResponse,
     ReportCreateResponse,
     ReportDetail,
     ReportListItem,
     ReportStatusResponse,
     ReportUpdate,
 )
-from app.services.report_service import ReportService, process_report_job
+from app.services.report_service import (
+    ReportService,
+    process_interpretation_job,
+    process_report_job,
+)
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
@@ -127,3 +134,59 @@ def extracted_text(
     db: Session = Depends(get_db),
 ) -> ExtractedTextResponse:
     return ReportService(db).get_extracted_text(current_user, report_id)
+
+
+@router.post(
+    "/{report_id}/interpret",
+    response_model=AnalysisStatusResponse,
+    summary="Start or retry NLP interpretation of OCR text",
+)
+def interpret_report(
+    report_id: UUID,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AnalysisStatusResponse:
+    status_resp = ReportService(db).start_interpretation(current_user, report_id)
+    background_tasks.add_task(process_interpretation_job, report_id)
+    return status_resp
+
+
+@router.get(
+    "/{report_id}/interpretation",
+    response_model=InterpretationResponse,
+    summary="Return structured NLP interpretation",
+)
+def get_interpretation(
+    report_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> InterpretationResponse:
+    return ReportService(db).get_interpretation(current_user, report_id)
+
+
+@router.get(
+    "/{report_id}/analysis-status",
+    response_model=AnalysisStatusResponse,
+    summary="Poll NLP interpretation progress",
+)
+def analysis_status(
+    report_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AnalysisStatusResponse:
+    return ReportService(db).get_analysis_status(current_user, report_id)
+
+
+@router.post(
+    "/{report_id}/corrections",
+    response_model=InterpretationResponse,
+    summary="Apply user corrections to extracted test values",
+)
+def apply_corrections(
+    report_id: UUID,
+    payload: CorrectionsRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> InterpretationResponse:
+    return ReportService(db).apply_corrections(current_user, report_id, payload)

@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, Uuid, func
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Integer, String, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -14,6 +14,18 @@ class ReportStatus(str, enum.Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     NEEDS_REVIEW = "needs_review"
+
+
+class InterpretationStatus(str, enum.Enum):
+    PENDING = "PENDING"
+    CLEANING_TEXT = "CLEANING_TEXT"
+    EXTRACTING_ENTITIES = "EXTRACTING_ENTITIES"
+    ANALYZING_VALUES = "ANALYZING_VALUES"
+    GENERATING_SUMMARY = "GENERATING_SUMMARY"
+    VALIDATING_SUMMARY = "VALIDATING_SUMMARY"
+    COMPLETED = "COMPLETED"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
+    FAILED = "FAILED"
 
 
 class MedicalReport(Base):
@@ -49,10 +61,19 @@ class MedicalReport(Base):
     progress_message: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cleaned_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_scanned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     ocr_engine: Mapped[str | None] = mapped_column(String(50), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # NLP interpretation
+    interpretation_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    interpretation_progress: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    interpretation_message: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    interpretation_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    interpretation_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    interpretation_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
