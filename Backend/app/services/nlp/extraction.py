@@ -14,7 +14,8 @@ _TEST_LINE = re.compile(
     r"\s*"
     r"(?P<unit>"
     r"mg/dL|g/dL|µIU/mL|uIU/mL|IU/mL|mmol/L|ng/mL|pg/mL|%"
-    r"|cells/µL|cells/uL|mm/hr|/µL|/uL|fL|pg|U/L|IU/L"
+    r"|cells/µL|cells/uL|mm/1hr|mm/hr|/cmm|/c\.mm|million/cmm|million/cm\s*m"
+    r"|/µL|/uL|fL|pg|U/L|IU/L"
     r")?",
     re.IGNORECASE,
 )
@@ -28,19 +29,136 @@ _REF_RANGE = re.compile(
     re.IGNORECASE,
 )
 
+_KNOWN_TESTS = {
+    "hemoglobin": "Hemoglobin",
+    "haemoglobin": "Hemoglobin",
+    "hb": "Hemoglobin",
+    "wbc": "WBC Count",
+    "wbc count": "WBC Count",
+    "total leucocyte count": "WBC Count",
+    "tlc": "WBC Count",
+    "rbc": "RBC Count",
+    "rbc count": "RBC Count",
+    "red blood cell count": "RBC Count",
+    "red blood cells": "RBC Count",
+    "platelet": "Platelet Count",
+    "platelets": "Platelet Count",
+    "platelet count": "Platelet Count",
+    "total platelets": "Platelet Count",
+    "platelets morphology": "Platelets Morphology",
+    "platelet morphology": "Platelets Morphology",
+    "hematocrit": "Hematocrit",
+    "pcv": "Hematocrit",
+    "mcv": "MCV",
+    "mch": "MCH",
+    "mchc": "MCHC",
+    "rdw": "RDW CV",
+    "rdw cv": "RDW CV",
+    "rdw-cv": "RDW CV",
+    "rdw sd": "RDW SD",
+    "esr": "ESR",
+    "erythrocyte sedimentation rate": "ESR",
+    "neutrophils": "Neutrophils",
+    "lymphocytes": "Lymphocytes",
+    "monocytes": "Monocytes",
+    "eosinophils": "Eosinophils",
+    "basophils": "Basophils",
+    "tsh": "TSH",
+    "t3": "T3",
+    "t4": "T4",
+    "free t3": "Free T3",
+    "free t4": "Free T4",
+    "glucose": "Glucose",
+    "fasting blood glucose": "Fasting Blood Glucose",
+    "fasting glucose": "Fasting Blood Glucose",
+    "fbs": "Fasting Blood Glucose",
+    "rbs": "Random Blood Sugar",
+    "ppbs": "Postprandial Blood Sugar",
+    "hba1c": "HbA1c",
+    "creatinine": "Creatinine",
+    "serum creatinine": "Creatinine",
+    "urea": "Urea",
+    "blood urea": "Urea",
+    "bun": "BUN",
+    "uric acid": "Uric Acid",
+    "sgpt": "SGPT (ALT)",
+    "sgot": "SGOT (AST)",
+    "alt": "SGPT (ALT)",
+    "ast": "SGOT (AST)",
+    "bilirubin": "Total Bilirubin",
+    "total bilirubin": "Total Bilirubin",
+    "direct bilirubin": "Direct Bilirubin",
+    "indirect bilirubin": "Indirect Bilirubin",
+    "alkaline phosphatase": "Alkaline Phosphatase",
+    "alp": "Alkaline Phosphatase",
+    "albumin": "Albumin",
+    "globulin": "Globulin",
+    "total protein": "Total Protein",
+    "total cholesterol": "Total Cholesterol",
+    "cholesterol": "Total Cholesterol",
+    "ldl": "LDL Cholesterol",
+    "ldl cholesterol": "LDL Cholesterol",
+    "hdl": "HDL Cholesterol",
+    "hdl cholesterol": "HDL Cholesterol",
+    "triglycerides": "Triglycerides",
+    "triglyceride": "Triglycerides",
+    "vldl": "VLDL Cholesterol",
+}
+
+_METADATA_IGNORE = re.compile(
+    r"^(passport|laboratory\s*testreport|patient\s*info|sample\s*info|"
+    r"client/location|registration|collected|approved|printed|sample\s*type|"
+    r"process\s*at|out\s*of\s*reference|test\s*name|result\s*value|"
+    r"reference\s*range|unit|abnormal\s*result|note:|nate:|this\s*summary|"
+    r"dr\.|dr\s|ref\.?by|ret\.?by|status:|status\s*final)",
+    re.IGNORECASE,
+)
+
+_UNIT_LINE_PATTERN = re.compile(
+    r"^(g/dL|mg/dL|%|fL|fl|pg|mm/1hr|mm/hr|/cmm|/c\.mm|million/cm\s*m?|cells/µL|cells/uL|uIU/mL|µIU/mL|IU/L|U/L)$",
+    re.IGNORECASE,
+)
+
+
+def _to_float(raw: str | None) -> float | None:
+    if raw is None:
+        return None
+    try:
+        return float(raw.replace(",", "."))
+    except ValueError:
+        return None
+
+
+def _normalize_test_name(name: str) -> str:
+    key = re.sub(r"\s+", " ", name.strip().lower())
+    key = re.sub(r"[^a-z0-9\s\-]", "", key).strip()
+    if key in _KNOWN_TESTS:
+        return _KNOWN_TESTS[key]
+    for alias, canonical in _KNOWN_TESTS.items():
+        if alias == key or key.startswith(alias + " ") or key.endswith(" " + alias):
+            return canonical
+    return re.sub(r"\s+", " ", name).strip().title()[:80]
+
 
 def _parse_line(line: str) -> dict[str, Any] | None:
+    # Skip date or registration patterns
+    if re.search(r"\b\d{1,2}-[A-Za-z]{3}-\d{4}\b", line) or _METADATA_IGNORE.search(line):
+        return None
+
     m = _TEST_LINE.search(line)
     if not m:
         return None
     name = _normalize_test_name(m.group("name"))
-    if len(name) < 2 or name.lower() in {"page", "date", "age", "sex", "ref", "result"}:
+    if len(name) < 2 or name.lower() in {"page", "date", "age", "sex", "ref", "result", "jun", "jul", "aug", "sep"}:
         return None
     value = _to_float(m.group("value"))
     if value is None:
         return None
 
     unit = m.group("unit")
+    if unit and "million/cm" in unit.lower():
+        unit = "million/cmm"
+
     remainder = line[m.end() :]
     ref_low = ref_high = None
     rm = _REF_RANGE.search(remainder) or _REF_RANGE.search(line)
@@ -65,74 +183,6 @@ def _parse_line(line: str) -> dict[str, Any] | None:
         "raw_line": line,
     }
 
-_KNOWN_TESTS = {
-    "hemoglobin": "Hemoglobin",
-    "haemoglobin": "Hemoglobin",
-    "hb": "Hemoglobin",
-    "wbc": "WBC",
-    "rbc": "RBC",
-    "platelet": "Platelet Count",
-    "platelets": "Platelet Count",
-    "hematocrit": "Hematocrit",
-    "pcv": "Hematocrit",
-    "mcv": "MCV",
-    "mch": "MCH",
-    "mchc": "MCHC",
-    "tsh": "TSH",
-    "t3": "T3",
-    "t4": "T4",
-    "free t3": "Free T3",
-    "free t4": "Free T4",
-    "glucose": "Glucose",
-    "fasting blood glucose": "Fasting Blood Glucose",
-    "fasting glucose": "Fasting Blood Glucose",
-    "fbs": "Fasting Blood Glucose",
-    "hba1c": "HbA1c",
-    "creatinine": "Creatinine",
-    "urea": "Urea",
-    "bun": "BUN",
-    "uric acid": "Uric Acid",
-    "sgpt": "SGPT (ALT)",
-    "sgot": "SGOT (AST)",
-    "alt": "ALT",
-    "ast": "AST",
-    "bilirubin": "Bilirubin",
-    "total bilirubin": "Total Bilirubin",
-    "alkaline phosphatase": "Alkaline Phosphatase",
-    "alp": "Alkaline Phosphatase",
-    "albumin": "Albumin",
-    "total cholesterol": "Total Cholesterol",
-    "cholesterol": "Total Cholesterol",
-    "ldl": "LDL Cholesterol",
-    "ldl cholesterol": "LDL Cholesterol",
-    "hdl": "HDL Cholesterol",
-    "hdl cholesterol": "HDL Cholesterol",
-    "triglycerides": "Triglycerides",
-    "triglyceride": "Triglycerides",
-    "vldl": "VLDL",
-}
-
-
-def _to_float(raw: str | None) -> float | None:
-    if raw is None:
-        return None
-    try:
-        return float(raw.replace(",", "."))
-    except ValueError:
-        return None
-
-
-def _normalize_test_name(name: str) -> str:
-    key = re.sub(r"\s+", " ", name.strip().lower())
-    key = re.sub(r"[^a-z0-9\s\-]", "", key).strip()
-    if key in _KNOWN_TESTS:
-        return _KNOWN_TESTS[key]
-    for alias, canonical in _KNOWN_TESTS.items():
-        if alias in key or key in alias:
-            return canonical
-    # Title-case fallback
-    return re.sub(r"\s+", " ", name).strip().title()[:80]
-
 
 def extract_document_meta(text: str) -> dict[str, Any]:
     meta: dict[str, Any] = {
@@ -140,34 +190,61 @@ def extract_document_meta(text: str) -> dict[str, Any]:
         "report_date": None,
         "laboratory_name": None,
         "patient_name": None,
+        "age_sex": None,
+        "doctor_name": None,
+        "panel_name": None,
     }
 
-    lab = re.search(
-        r"(?i)(?:laboratory|lab|hospital|diagnostics|centre|center)\s*[:\-]?\s*([A-Za-z0-9 &.\-]{3,80})",
-        text,
-    )
-    if lab:
-        meta["laboratory_name"] = lab.group(1).strip(" :-")
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    for i, line in enumerate(lines):
+        # Patient name
+        if re.match(r"^(?:patient\s*name|name)$", line, re.IGNORECASE) and i + 1 < len(lines):
+            cand = lines[i + 1]
+            if not re.match(r"^(lab\s*id|client|sample|age|sex|passport)", cand, re.IGNORECASE):
+                meta["patient_name"] = cand
+        elif not meta["patient_name"]:
+            pm = re.search(r"(?i)(?:patient\s*name|name\s*of\s*patient)\s*[:\-]\s*([A-Za-z .]{2,60})", line)
+            if pm:
+                meta["patient_name"] = pm.group(1).strip()
 
-    # Standalone lab-like first line
-    first = text.split("\n", 1)[0].strip()
-    if re.search(r"(?i)lab|diagnostic|hospital|clinic", first) and len(first) < 80:
-        meta["laboratory_name"] = meta["laboratory_name"] or first
+        # Doctor
+        if re.search(r"(?:ret\.?\s*by|ref\.?\s*by|doctor|physician)", line, re.IGNORECASE):
+            if i + 1 < len(lines) and re.match(r"^(?:dr\.?|[A-Za-z .]{3,40})", lines[i + 1], re.IGNORECASE):
+                meta["doctor_name"] = lines[i + 1]
+            else:
+                m = re.search(r"(?:ret\.?\s*by|ref\.?\s*by|doctor)\s*[:\-]?\s*([A-Za-z .]{3,40})", line, re.IGNORECASE)
+                if m:
+                    meta["doctor_name"] = m.group(1).strip()
 
-    patient = re.search(
-        r"(?i)(?:patient\s*name|name\s*of\s*patient|patient)\s*[:\-]\s*([A-Za-z .]{2,60})",
-        text,
-    )
-    if patient:
-        meta["patient_name"] = patient.group(1).strip()
+        # Age/sex
+        m_as = re.search(r"(?:sex\s*/\s*age|age\s*/\s*sex)\s*[:\-]?\s*([A-Za-z0-9/ ]+)", line, re.IGNORECASE)
+        if m_as:
+            meta["age_sex"] = m_as.group(1).strip()
 
-    date = re.search(
-        r"(?i)(?:report\s*date|date\s*of\s*report|collected|sample\s*date|date)\s*[:\-]?\s*"
-        r"(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})",
-        text,
-    )
-    if date:
-        meta["report_date"] = date.group(1).strip()
+        # Lab name (ignore 'TESTREPORT' or document title)
+        if re.search(r"(?:cl[ie]nt\s*name|laboratory|lab\s*name)", line, re.IGNORECASE) and i + 1 < len(lines):
+            cand = lines[i + 1]
+            if not re.search(r"test\s*report|information|client", cand, re.IGNORECASE) and len(cand) > 3:
+                meta["laboratory_name"] = cand
+        elif not meta["laboratory_name"]:
+            lab = re.search(
+                r"(?i)(?:laboratory|hospital|diagnostics|centre|center)\s*[:\-]?\s*([A-Za-z0-9 &.\-]{3,80})",
+                line,
+            )
+            if lab and not re.search(r"(?i)test\s*report", lab.group(1)):
+                meta["laboratory_name"] = lab.group(1).strip(" :-")
+
+        # Specific panel or test profile header
+        if re.search(r"^(cbc[\-\s]*esr|complete blood count|lipid profile|liver function|renal function|thyroid profile)", line, re.IGNORECASE):
+            meta["panel_name"] = line
+
+    # Date
+    m_date = re.search(r"(\d{1,2}[\-\/][A-Za-z]{3,9}[\-\/]\d{2,4}|\d{4}[\-\/]\d{1,2}[\-\/]\d{1,2})", text)
+    if m_date:
+        meta["report_date"] = m_date.group(1)
+
+    if meta["panel_name"]:
+        meta["title"] = f"{meta['panel_name']} Report"
 
     return meta
 
@@ -179,12 +256,15 @@ def extract_lab_tests(
 ) -> list[dict[str, Any]]:
     """Extract lab tests from cleaned text.
 
-    When layout_boxes are provided (OCR word boxes), attempt simple row grouping
-    by similar Y coordinates before regex fallback.
+    Supports:
+    1. Multi-line columnar table layouts (test name -> value -> unit -> range).
+    2. Single-line formats (test name value unit range).
+    3. Qualitative findings (e.g. Platelets Morphology).
     """
     tests: list[dict[str, Any]] = []
     seen: set[str] = set()
 
+    # Try layout boxes if available
     if layout_boxes:
         for row_text in _rows_from_boxes(layout_boxes):
             parsed = _parse_line(row_text)
@@ -192,8 +272,106 @@ def extract_lab_tests(
                 seen.add(parsed["test_name"].lower())
                 tests.append(parsed)
 
-    for line in text.split("\n"):
-        line = line.strip()
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+
+    # First pass: Multi-line sequential blocks
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if _METADATA_IGNORE.search(line) or len(line) < 2:
+            i += 1
+            continue
+
+        clean_key = re.sub(r"[^a-z0-9\s\-]", "", line.lower()).strip()
+        matched_name = None
+        if clean_key in _KNOWN_TESTS:
+            matched_name = _KNOWN_TESTS[clean_key]
+        else:
+            for k, v in _KNOWN_TESTS.items():
+                if clean_key == k or clean_key.startswith(k + " ") or clean_key.endswith(" " + k):
+                    matched_name = v
+                    break
+
+        if matched_name and matched_name.lower() not in seen:
+            val = None
+            unit = None
+            ref_l = None
+            ref_h = None
+            qual = []
+            span_parts = [line]
+
+            j = i + 1
+            while j < min(i + 7, len(lines)):
+                next_l = lines[j]
+                if _METADATA_IGNORE.search(next_l):
+                    break
+                # If next line is another recognized test name, stop looking ahead
+                next_key = re.sub(r"[^a-z0-9\s\-]", "", next_l.lower()).strip()
+                if next_key in _KNOWN_TESTS and j > i + 1:
+                    break
+
+                # Check float value
+                num_m = re.fullmatch(r"(\d+(?:[.,]\d+)?)", next_l)
+                if num_m and val is None and ref_l is None:
+                    val = float(num_m.group(1).replace(",", "."))
+                    span_parts.append(next_l)
+                    j += 1
+                    continue
+
+                # Check reference range
+                rng_m = _REF_RANGE.search(next_l)
+                if rng_m:
+                    if rng_m.group("ref_low") and rng_m.group("ref_high"):
+                        ref_l = _to_float(rng_m.group("ref_low"))
+                        ref_h = _to_float(rng_m.group("ref_high"))
+                    elif rng_m.group("ref_max"):
+                        ref_h = _to_float(rng_m.group("ref_max"))
+                    elif rng_m.group("ref_min"):
+                        ref_l = _to_float(rng_m.group("ref_min"))
+                    span_parts.append(next_l)
+                    j += 1
+                    continue
+
+                # Check unit
+                u_m = _UNIT_LINE_PATTERN.search(next_l)
+                if u_m:
+                    unit = next_l
+                    if "million/cm" in unit.lower():
+                        unit = "million/cmm"
+                    span_parts.append(next_l)
+                    j += 1
+                    continue
+                elif next_l.lower() == "m" and unit and "million/cm" in unit.lower():
+                    unit = "million/cmm"
+                    span_parts.append(next_l)
+                    j += 1
+                    continue
+
+                # Check qualitative observation
+                if val is None:
+                    qual.append(next_l)
+                    span_parts.append(next_l)
+                j += 1
+
+            if val is not None or qual:
+                seen.add(matched_name.lower())
+                tests.append({
+                    "test_name": matched_name,
+                    "value": val if val is not None else " ".join(qual),
+                    "unit": unit,
+                    "reference_low": ref_l,
+                    "reference_high": ref_h,
+                    "source_text": " ".join(span_parts),
+                    "raw_line": " ".join(span_parts),
+                    "qualitative": bool(qual and val is None),
+                })
+                i = j
+                continue
+
+        i += 1
+
+    # Second pass: Standard single-line fallback for lines not captured
+    for line in lines:
         if len(line) < 5:
             continue
         parsed = _parse_line(line)

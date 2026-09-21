@@ -77,7 +77,7 @@ export default function App() {
           setUser(me);
           await refreshReports();
         }
-      } catch (err) {
+      } catch {
         logoutService();
         if (!cancelled) setUser(null);
       } finally {
@@ -88,7 +88,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [refreshReports]);
+  }, []);
 
   useEffect(() => {
     if (isDarkMode) {
@@ -147,9 +147,10 @@ export default function App() {
     }
   };
 
-  const handleProcessingComplete = () => {
-    if (processingReportId && liveStatus) {
-      if (['completed', 'needs_review', 'failed'].includes(liveStatus.status)) {
+  const handleProcessingComplete = (completedStatus) => {
+    const statusObj = completedStatus || liveStatus;
+    if (processingReportId && statusObj) {
+      if (['completed', 'needs_review', 'failed'].includes(statusObj.status)) {
         setSelectedReportId(processingReportId);
         setSelectedIsApi(true);
         setView('extracted');
@@ -298,16 +299,16 @@ export default function App() {
           />
         )}
 
+        {(currentView === 'extracted' || (currentView === 'analysis' && selectedIsApi)) && (
+          <ExtractedTextView reportId={selectedReportId} setView={setView} />
+        )}
+
         {currentView === 'analysis' && !selectedIsApi && (
           <AnalysisResults
             report={selectedSample}
             setView={setView}
             onUpdateBiomarker={handleUpdateBiomarker}
           />
-        )}
-
-        {currentView === 'extracted' && selectedIsApi && (
-          <ExtractedTextView reportId={selectedReportId} setView={setView} />
         )}
 
         {currentView === 'comparison' && <ReportComparison />}

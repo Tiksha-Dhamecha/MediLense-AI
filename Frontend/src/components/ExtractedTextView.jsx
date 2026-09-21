@@ -14,6 +14,9 @@ import {
   MessageSquareText,
   Stethoscope,
   Sparkles,
+  Copy,
+  Check,
+  Printer,
 } from 'lucide-react';
 import {
   analyzeReport,
@@ -30,11 +33,12 @@ import { ApiRequestError } from '../services/api';
 import { PROVENANCE_TYPES, SAFETY_DISCLAIMER, SAFE_WORDING } from '../data/mockData';
 
 const TABS = [
+  { id: 'doctor', label: "Doctor's Explanation", icon: Stethoscope },
   { id: 'overview', label: 'Overview', icon: Sparkles },
   { id: 'keypoints', label: 'Key Points', icon: ListChecks },
   { id: 'tests', label: 'Test Results', icon: FlaskConical },
-  { id: 'simple', label: 'Simple Explanation', icon: MessageSquareText },
-  { id: 'technical', label: 'Technical Summary', icon: Stethoscope },
+  { id: 'simple', label: 'Simple Summary', icon: MessageSquareText },
+  { id: 'technical', label: 'Technical Summary', icon: ShieldCheck },
   { id: 'entities', label: 'Clinical Entities', icon: ScanSearch },
   { id: 'ocr', label: 'Original OCR Text', icon: FileText },
 ];
@@ -58,7 +62,7 @@ export default function ExtractedTextView({ reportId, setView }) {
   const [textPayload, setTextPayload] = useState(null);
   const [interpretationPayload, setInterpretationPayload] = useState(null);
   const [analysisStatus, setAnalysisStatus] = useState(null);
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState('doctor');
   const [highlight, setHighlight] = useState('');
   const [editTest, setEditTest] = useState(null);
   const [editValue, setEditValue] = useState('');
@@ -334,6 +338,13 @@ export default function ExtractedTextView({ reportId, setView }) {
       </div>
 
       <div className="bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+        {tab === 'doctor' && (
+          <DoctorExplanationTab
+            interpretation={interpretation}
+            meta={meta}
+            onShowSource={showSource}
+          />
+        )}
         {tab === 'overview' && (
           <OverviewTab
             interpretation={interpretation}
@@ -708,6 +719,225 @@ function OcrTab({ original, cleaned, highlight, badge }) {
           </pre>
         </div>
       )}
+    </div>
+  );
+}
+
+function DoctorExplanationTab({ interpretation, meta, onShowSource }) {
+  const [copied, setCopied] = useState(false);
+  const expl = interpretation?.doctor_explanation;
+  const sections = interpretation?.explanation_sections;
+  const ov = interpretation?.document_overview || {};
+
+  const handleCopy = () => {
+    if (!expl) return;
+    navigator.clipboard.writeText(expl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  if (!expl && !sections) {
+    return (
+      <div className="p-8 text-center space-y-3">
+        <p className="text-sm text-slate-500">Doctor-level patient explanation is generating…</p>
+      </div>
+    );
+  }
+
+  const testsData = sections?.test_results_data || interpretation?.tests || [];
+
+  return (
+    <div className="p-6 md:p-8 space-y-8">
+      {/* Top action bar */}
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-700">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-teal-100 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
+            <Stethoscope className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+              Doctor&apos;s Clinical Report Explanation
+            </h2>
+            <p className="text-xs text-slate-500">
+              Plain-language medical consultation faithful strictly to your extracted report
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors"
+          >
+            {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4 text-slate-500" />}
+            {copied ? 'Copied to Clipboard' : 'Copy Explanation'}
+          </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors"
+          >
+            <Printer className="w-4 h-4 text-slate-500" />
+            Print / Save
+          </button>
+        </div>
+      </div>
+
+      {/* Patient & Laboratory Card */}
+      {(ov.patient_name || ov.doctor_name || ov.laboratory_name) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-xs">
+          {ov.patient_name && (
+            <div>
+              <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">Patient</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                {ov.patient_name} {ov.age_sex ? `(${ov.age_sex})` : ''}
+              </span>
+            </div>
+          )}
+          {ov.doctor_name && (
+            <div>
+              <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">Referred By</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200">{ov.doctor_name}</span>
+            </div>
+          )}
+          {ov.laboratory_name && (
+            <div>
+              <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">Laboratory</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200">{ov.laboratory_name}</span>
+            </div>
+          )}
+          {ov.report_date && (
+            <div>
+              <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">Date</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200">{ov.report_date}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 1. REPORT OVERVIEW */}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-teal-50 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 flex items-center justify-center text-xs font-bold">1</span>
+          <h3 className="text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">1. REPORT OVERVIEW</h3>
+        </div>
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 text-xs sm:text-sm leading-relaxed text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
+          {sections?.report_overview || 'Report overview is being generated.'}
+        </div>
+      </section>
+
+      {/* 2. WHAT THE REPORT SHOWS */}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-teal-50 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 flex items-center justify-center text-xs font-bold">2</span>
+          <h3 className="text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">2. WHAT THE REPORT SHOWS</h3>
+        </div>
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 text-xs sm:text-sm leading-relaxed text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
+          {sections?.what_the_report_shows || 'Findings are being translated.'}
+        </div>
+      </section>
+
+      {/* 3. TEST RESULTS */}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-teal-50 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 flex items-center justify-center text-xs font-bold">3</span>
+          <h3 className="text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">3. TEST RESULTS</h3>
+        </div>
+        <div className="grid grid-cols-1 gap-3">
+          {testsData.map((t, idx) => {
+            const isLow = t.status === 'LOW';
+            const isHigh = t.status === 'HIGH';
+            const isNormal = t.status === 'NORMAL';
+            const badgeClass = isLow
+              ? 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800'
+              : isHigh
+              ? 'bg-rose-50 text-rose-900 border-rose-200 dark:bg-rose-950/40 dark:text-rose-200 dark:border-rose-800'
+              : isNormal
+              ? 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800'
+              : 'bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+
+            return (
+              <div key={idx} className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 space-y-2">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">{t.test_name}</h4>
+                    <p className="text-xs text-slate-500">
+                      Result: <strong className="text-slate-800 dark:text-slate-200 font-semibold">{t.result_value || t.value} {t.unit || ''}</strong>
+                      {t.reference_range ? ` · Reference Range: ${t.reference_range}` : (t.reference_low != null || t.reference_high != null ? ` · Reference Range: ${t.reference_low ?? '—'}–${t.reference_high ?? '—'}` : '')}
+                    </p>
+                  </div>
+                  <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${badgeClass}`}>
+                    {t.comparison || t.status_label || t.status}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">What this result generally means in simple language: </span>
+                  {t.meaning || t.test_meaning || t.simple_explanation}
+                </p>
+                {t.source_text && onShowSource && (
+                  <button
+                    type="button"
+                    onClick={() => onShowSource(t.source_text)}
+                    className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 hover:underline pt-1"
+                  >
+                    Highlight in original report
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 4. IMPORTANT FINDINGS */}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-teal-50 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 flex items-center justify-center text-xs font-bold">4</span>
+          <h3 className="text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">4. IMPORTANT FINDINGS</h3>
+        </div>
+        <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs sm:text-sm leading-relaxed text-amber-950 dark:text-amber-200 whitespace-pre-wrap">
+          {sections?.important_findings || 'No abnormal findings identified.'}
+        </div>
+      </section>
+
+      {/* 5. WHAT THIS MEANS IN SIMPLE LANGUAGE */}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-teal-50 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 flex items-center justify-center text-xs font-bold">5</span>
+          <h3 className="text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">5. WHAT THIS MEANS IN SIMPLE LANGUAGE</h3>
+        </div>
+        <div className="p-5 rounded-2xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/60 text-xs sm:text-sm leading-relaxed text-teal-950 dark:text-teal-200 whitespace-pre-wrap">
+          {sections?.what_this_means || 'Overall explanation being summarized.'}
+        </div>
+      </section>
+
+      {/* 6. INFORMATION THAT COULD NOT BE CONFIRMED */}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-teal-50 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 flex items-center justify-center text-xs font-bold">6</span>
+          <h3 className="text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">6. INFORMATION THAT COULD NOT BE CONFIRMED</h3>
+        </div>
+        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-slate-400 whitespace-pre-wrap">
+          {sections?.unconfirmed_information || 'All reported values matched standard parameters.'}
+        </div>
+      </section>
+
+      {/* 7. MEDICAL SAFETY NOTE */}
+      <section className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex items-start gap-3">
+        <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+        <div>
+          <h4 className="text-xs font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-wide">
+            7. MEDICAL SAFETY NOTE
+          </h4>
+          <p className="text-xs sm:text-sm text-emerald-800 dark:text-emerald-300 mt-1 font-medium">
+            {sections?.medical_safety_note || 'This explanation is for educational purposes and does not replace advice or diagnosis from a qualified healthcare professional.'}
+          </p>
+        </div>
+      </section>
     </div>
   );
 }

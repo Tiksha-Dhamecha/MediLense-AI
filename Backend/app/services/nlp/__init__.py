@@ -120,6 +120,7 @@ class NLPInterpretationService:
             tests=tests,
             clinical=clinical,
             sections=sections,
+            source_text=cleaned,
         )
 
         result = {
@@ -130,9 +131,14 @@ class NLPInterpretationService:
                 "report_date": meta.get("report_date"),
                 "laboratory_name": meta.get("laboratory_name"),
                 "patient_name": meta.get("patient_name"),
+                "age_sex": meta.get("age_sex"),
+                "doctor_name": meta.get("doctor_name"),
+                "panel_name": meta.get("panel_name"),
             },
             "sections_detected": list(sections.keys()),
             "cleaned_text": cleaned,
+            "doctor_explanation": summaries["doctor_explanation"],
+            "explanation_sections": summaries["explanation_sections"],
             "key_points": summaries["key_points"],
             "tests": tests,
             "clinical_entities": clinical,
